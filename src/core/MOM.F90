@@ -181,9 +181,70 @@ use MOM_offline_main,          only : offline_advection_layer, offline_transport
 use MOM_ice_shelf,             only : ice_shelf_CS, ice_shelf_query, initialize_ice_shelf
 use MOM_particles_mod,         only : particles, particles_init, particles_run, particles_save_restart, particles_end
 use MOM_particles_mod,         only : particles_to_k_space, particles_to_z_space
+! wjj: PDAF-SLOT-1 (2026-10-14): ESM4.1 MOM.F90 L132-169 hcjung USE block corresponds here, before "implicit none". Content to be ported per ESM4.5-PDAF design, not verbatim.
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
+!#IF DEFINED(USE_PDAF_ocn) || DEFINED(USE_PDAF_eofcovar_ocn) ! wjj: cpp condition -> USE_PDAF_ocn only (2026-10-14)
+!USE mod_assimilation,         only : profiles !!chl test
+!use mod_oda_core_ecda_pdaf,   only : OPEN_CHL_DATASET_PDAF !!chl test
+!USE time_manager_mod,         only : increment_time, decrement_time !!chl test
+!use MOM_generic_tracer,       only : MOM_generic_tracer_CS
+!use g_tracer_utils,           only : g_tracer_type, g_tracer_get_values, g_tracer_set_values, g_send_data
+!use mod_model,                only : num_cpld_calls_pdaf, dt_cpld_pdaf, step_final_ocn, &
+!                                     dt_ocn, dim_state_ocn, dim_state_p_ocn, step_null_ocn, &
+!                                     dim_state_init_ocn, dim_state_p_init_ocn, field_init_ocn, &
+!                                     local_dims_init_ocn, global3_temp_ocn, global3_salt_ocn, global3_depth_ocn, &
+!                                     local_dims_ocn, field_ocn, dim_state_p_bio_ocn, &
+!                                     global_temp_ocn, global_salt_ocn, global_chl_ocn, global3_chl_ocn
+!use mod_gen_eofcovar_pdaf,    only : gen_eofcovar_pdaf_ocn ! wjj: eofcovar_pdaf excluded (2026-10-14)
+!use mod_assimilation,         only : assim_biovar_num, bio_var, assim_min_chl ! wjj: masked (2026-10-14), bio DA excluded
+!use generic_COBALT,           only : cobalt  ! wjj: masked (2026-10-14), bio DA excluded
+#ifdef USE_PDAF_ocn
+  use mpi   ! wjj: added (2026-10-14), MPI calls and constants in PDAF block
+  use mod_model,                 only : num_cpld_calls_pdaf, dt_cpld_pdaf, step_final_ocn, &        ! wjj:added
+                                        dt_ocn, dim_state_ocn, dim_state_p_ocn, step_null_ocn, &    ! (2026-10-14)
+                                        global3_temp_ocn, global3_salt_ocn, global3_depth_ocn, &    ! wjj:added
+                                        local_dims_ocn, field_ocn, global_temp_ocn, global_salt_ocn ! (2026-10-14)
+  use mod_model,                 only : global_lat_ocn, global_lon_ocn, global_mask_ocn,&
+                                        local_lat_ocn, local_lon_ocn, local_mask_ocn
+  use mod_model,                 only : isc_ocn, iec_ocn, jsc_ocn, jec_ocn, isg_ocn, ieg_ocn, jsg_ocn, jeg_ocn, nk_ocn
+  use mod_model,                 only : idg_offset_ocn, jdg_offset_ocn  ! wjj: added (2026-10-26), local-to-global offsets
+  use mod_model,                 only : jsg2_ocn, jeg2_ocn, isg2_ocn, ieg2_ocn, isg3_ocn, ieg3_ocn, bd_flag
+  use mod_model,                 only : local_depth_ocn, local_avgdepth_ocn, global_depth_ocn, global2_depth_ocn
+  use mod_model,                 only : pdaftime_ocn, nstep_ocn ! wjj: biovar_term removed (2026-10-14),
+                                                                !      bio DA excluded
+  use mod_parallel,              only : npes_model_ocn, mype_model_ocn, mype_filter_ocn, COMM_model_ocn
+  use mod_parallel,              only : COMM_couple_ocn, mype_couple_ocn, npes_couple_ocn
+  use mod_parallel,              only : task_id_ocn, MPIerr, MPIstatus
+  use mod_init_pdaf,             only : init_pdaf_ocn
+  use mod_oda_core_ecda_pdaf,    only : range_min_lat, range_max_lat, range_min_lon, range_max_lon
+  use mod_assimilation,          only : dim_ens_ocn, num_2dvar_ocn, num_3dvar_ocn, screen_ocn, time_ocn
+  use mod_assimilation,          only : diag_print_ocn   ! wjj: added (2026-10-26), namelist switch for diagnostic prints (all PEs)
+  use mod_assimilation,          only : local_range_sst_ocn, local_range_subt_ocn, local_range_salt_ocn, &
+                                        local_range_chl_ocn
+  use mod_assimilation,          only : assim_start_lat, assim_end_lat, & ! wjj: nk_bio_ocn, nk_chl_ocn removed,
+                                        delt_obs_ocn, assim_var_flag      !      bio DA excluded (2026-10-14)
+  use mod_assimilate_pdaf,       only : assimilate_pdaf_ocn
+! use mod_gen_model_increment_pdaf, only : gen_model_increment_pdaf_ocn
+  ! wjj: modified (2026-10-18), flush_model_increment_pdaf_ocn added for the end-of-run flush (MOM_end)
+  use mod_gen_model_increment_pdaf, only : gen_model_increment_pdaf_ocn, flush_model_increment_pdaf_ocn
+  use mpp_domains_mod,           only : mpp_global_field
+  ! wjj: added (2026-10-23), global T-point lat/lon with masked land blocks filled from the grid file
+  use mod_global_geo_pdaf,       only : fill_global_geo_ocn, geo_lat_full, geo_lon_full
+  ! wjj: added (2026-12-02), common layer grid + TW write-back (25 m peak fix, as offline), switch common_layer_ocn
+  use mod_commonlayer_pdaf,      only : common_layer_ocn, cl_build_ocn, cl_pack_ocn, cl_back_tw_ocn, cl_free_ocn
+  use time_manager_mod,          only : set_date, get_date
+  use axis_utils2_mod,           only : frac_index ! wjj:axis_utils_mod -> axis_utils2_mod (FMS of ESM4p5, 2026-10-14)
+  use constants_mod,             only : DEG_TO_RAD
+#endif
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
 implicit none ; private
 
 #include <MOM_memory.h>
+! wjj: PDAF-SLOT-2 (2026-10-14): ESM4.1 L174 "#include <mpif.h>" corresponds here. Need and form of MPI declaration in 4.5 unverified; a "use mpi" form would belong in the USE section instead.
 
 ! A note on unit descriptions in comments: MOM6 uses units that can be rescaled for dimensional
 ! consistency testing. These are noted in comments with units like Z, H, L, and T, along with
@@ -619,6 +680,41 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
   type(forcing), pointer :: fluxes          ! Boundary fluxes
   type(surface), pointer :: sfc_state_diag  ! Surface boundary fields
   integer :: turns  ! Number of quarter turns from input to model indexing
+! wjj: PDAF-SLOT-3 (2026-10-14): ESM4.1 L509-534 hcjung local declarations for step_MOM correspond here.
+!!hcjung   ! wjj: cpp condition -> USE_PDAF_ocn only (2026-10-14)
+#ifdef USE_PDAF_ocn
+!   type(g_tracer_type), pointer :: tracer_list   ! wjj: masked (2026-10-14), bio DA excluded
+  type(group_pass_type) :: pass_T_S
+  real, allocatable, dimension(:,:,:) :: global_dummy_ocn
+  real, allocatable, dimension(:,:,:,:) :: local_dummy_ocn
+  real, allocatable, dimension(:,:)   :: global_2d_ocn
+  real, allocatable, dimension(:,:) :: local_x_grid
+  real :: m2lat_range, minlat_frac, maxlat_frac, minlon_frac, maxlon_frac
+  real :: save_maxfr, save_minfr
+  real :: m2lon_range, local_min_x, local_max_x, std_lat
+!  real :: start_time, end_time, cputime
+  real :: max_lon, min_lon, overlon_frac, save_overfr, overlon
+!   real, allocatable, dimension(:,:,:) :: bio_field   ! wjj: masked (2026-10-14), bio DA excluded
+!   integer :: ntau, nbio, nk_bio   ! wjj: masked (2026-10-14), bio DA excluded
+  integer :: koffset, ens
+  integer :: nchg_wb        ! wjj: added (2026-10-26), write-back diagnostics: points changed by the analysis
+  real    :: maxchg_wb      ! wjj: added (2026-10-26), write-back diagnostics: largest |analysis - forecast| on this PE
+  ! wjj: added (2026-10-27), column diagnostics (output only) for the single-observation test (WOD rec47):
+  !      layer depth and T before/after each T analysis at two water columns, global 1-based (i,j):
+  !      the observation's nearest point (537,582) and point P (535,587, member-1 increment -4.42 at 125 m)
+  integer, parameter :: ncol_wc = 2, k1_wc = 10, k2_wc = 26
+  integer, parameter :: ig_wc(ncol_wc) = (/ 537, 535 /), jg_wc(ncol_wc) = (/ 582, 587 /)
+  integer :: icd_wc, ic_wc, jc_wc, kc_wc
+!   integer :: startp    ! wjj: masked (2026-10-14), eofcovar only
+  integer :: chdate(6) 
+  integer :: maxhalo
+  integer, allocatable, dimension(:) :: MPIreqs 
+  integer, allocatable, dimension(:,:) :: MPIstats
+!  character(len=4) :: bio_var(9) !!9biovar
+  TYPE(time_type) :: time_s, time_e
+!   logical :: used   ! wjj: masked (2026-10-14), bio diag only
+#endif
+!!hcjung
 
   G => CS%G ; G_in => CS%G_in ; GV => CS%GV ; US => CS%US
   is   = G%isc  ; ie   = G%iec  ; js   = G%jsc  ; je   = G%jec ; nz = GV%ke
@@ -1026,6 +1122,802 @@ subroutine step_MOM(forces_in, fluxes_in, sfc_state, Time_start, time_int_in, CS
       if (dtdia > dt) &
         CS%Time = Time_start + real_to_time(rel_time - 0.5*dt, unscale=US%T_to_s)
     endif
+! wjj: PDAF-SLOT-4 (2026-10-14): ESM4.1 L812-1470 hcjung assimilation block corresponds here, after 2nd thermodynamics endif (4.1 L808-810 reset/endif precede it). Relation to other T/S update paths unverified.
+!==========================================================================================================================
+!!wjj masked out code from hcjung (2026-10-14) ============================================================================
+!==========================================================================================================================
+! #IFDEF USE_PDAF_eofcovar_ocn
+!   IF ( task_id_ocn .EQ. 1 ) THEN
+!
+!     tracer_list => CS%tracer_flow_CSp%MOM_generic_tracer_CSp%g_tracer_list
+!     ALLOCATE(bio_field(isd:ied, jsd:jed, 1:nk_ocn))
+!     call g_tracer_get_values(tracer_list, 'chl', 'field', bio_field, isd, jsd, ntau=1)
+!
+!     koffset = 0
+!     DO k = 1, nk_ocn
+!     DO j = jsc_ocn, jec_ocn
+!     DO i = isc_ocn, iec_ocn
+!         koffset=koffset + 1
+!         startp = ( koffset - 1 ) * num_3dvar_ocn + 1
+!         field_init_ocn(startp) = CS%T(i,j,k)
+!         field_init_ocn(startp+1) = CS%S(i,j,k)
+!         field_init_ocn(startp+2) = bio_field(i,j,k)
+!     END DO
+!     END DO
+!     END DO
+!     DEALLOCATE(bio_field)
+!    
+!     nstep_ocn = nstep_ocn + 1
+!     CALL gen_eofcovar_pdaf_ocn(nstep_ocn)
+!   END IF
+! #ENDIF
+!==========================================================================================================================
+!!wjj masked out code from hcjung (2026-10-14) ============================================================================
+!==========================================================================================================================
+ 
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
+#ifdef USE_PDAF_ocn
+    nstep_ocn = nstep_ocn + 1
+    !!Model time -> PDAF
+    pdaftime_ocn = Time_local
+    CALL get_date(pdaftime_ocn,chdate(1),chdate(2),chdate(3),chdate(4),chdate(5),chdate(6))
+ 
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+   
+    IF (.NOT. ALLOCATED(local_depth_ocn)) ALLOCATE(local_depth_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,nk_ocn))
+ 
+    local_depth_ocn = 0.0 !init
+    DO k = 1, nk_ocn
+    DO j = jsc_ocn, jec_ocn
+    DO i = isc_ocn, iec_ocn
+      IF ( CS%GV%Boussinesq ) THEN !CS%h unit = m
+        IF ( k .eq. 1 ) local_depth_ocn(i,j,k) = CS%h(i,j,k) / 2.0
+        local_depth_ocn(i,j,k) = SUM(CS%h(i,j,1:k-1)) + (CS%h(i,j,k) / 2.0)
+      ELSE !CS%h unit = kg m2
+        IF ( k .eq. 1 ) local_depth_ocn(i,j,k) = ((CS%h(i,j,k) * CS%GV%kg_m2_to_H) * CS%GV%H_to_m) / 2.0
+                        local_depth_ocn(i,j,k) = ((SUM(CS%h(i,j,1:k-1)) * CS%GV%kg_m2_to_H) * CS%GV%H_to_m) + &
+                                                 (((CS%h(i,j,k) / 2.0) * CS%GV%kg_m2_to_H) * CS%GV%H_to_m)
+      END IF
+    END DO
+    END DO
+    END DO
+ 
+    IF ( mype_couple_ocn .EQ. 0 ) THEN
+      IF (.NOT. ALLOCATED(local_dummy_ocn)) ALLOCATE(local_dummy_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,nk_ocn, dim_ens_ocn))
+      IF (.NOT. ALLOCATED(MPIreqs)) ALLOCATE(MPIreqs(npes_couple_ocn-1))
+      IF (.NOT. ALLOCATED(MPIstats)) ALLOCATE(MPIstats(MPI_STATUS_SIZE, npes_couple_ocn-1))
+      
+      DO i = 2, npes_couple_ocn
+        CALL MPI_IRECV(local_dummy_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:,i), (iec_ocn-isc_ocn+1)*(jec_ocn-jsc_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+      END DO
+      CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+    ELSE
+      CALL MPI_SEND(local_depth_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), (iec_ocn-isc_ocn+1)*(jec_ocn-jsc_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                    0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+    END IF
+    IF ( mype_couple_ocn .EQ. 0 ) THEN
+      IF (.NOT. ALLOCATED(local_avgdepth_ocn)) ALLOCATE(local_avgdepth_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,nk_ocn))
+      local_avgdepth_ocn = 0.0
+      DO k = 1, nk_ocn
+      DO j = jsc_ocn, jec_ocn
+      DO i = isc_ocn, iec_ocn
+        local_dummy_ocn(i,j,k,1) = local_depth_ocn(i,j,k)        
+      END DO
+      END DO
+      END DO
+      DO ens = 1, dim_ens_ocn
+      DO k = 1, nk_ocn
+      DO j = jsc_ocn, jec_ocn
+      DO i = isc_ocn, iec_ocn
+        local_avgdepth_ocn(i,j,k) = local_avgdepth_ocn(i,j,k) + local_dummy_ocn(i,j,k,ens)
+      END DO
+      END DO
+      END DO
+      END DO
+      local_avgdepth_ocn = local_avgdepth_ocn / REAL(dim_ens_ocn)
+      DEALLOCATE(local_dummy_ocn)
+    END IF
+ 
+    IF( .NOT. ALLOCATED(local_mask_ocn)) ALLOCATE(local_mask_ocn(is:ie,js:je))
+    IF( .NOT. ALLOCATED(local_lat_ocn)) ALLOCATE(local_lat_ocn(is:ie,js:je))
+    IF( .NOT. ALLOCATED(local_lon_ocn)) ALLOCATE(local_lon_ocn(is:ie,js:je))
+    local_lat_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)=G%geoLatT(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)
+    local_lon_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)=G%geoLonT(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)
+    local_mask_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)=CS%diag%mask3dTL(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,1)
+ 
+    IF ( nstep_ocn .EQ. delt_obs_ocn ) THEN
+      ! wjj: added (2026-10-23), gather geoLatT/geoLonT once; masked land blocks (MOM_mask_table) are filled
+      !      from INPUT/ocean_hgrid.nc instead of the 0 left by mpp_global_field (job 268 frac_index FATAL).
+      !      Collective over the member's ocean PEs (all of them pass this block).
+      call fill_global_geo_ocn(G%Domain%mpp_domain, CS%G%geoLatT, CS%G%geoLonT, ieg_ocn, jeg_ocn)
+      m2lat_range = CEILING((MAX(local_range_sst_ocn, local_range_subt_ocn, local_range_salt_ocn, local_range_chl_ocn)/1000.0)/111.0)
+      
+      range_min_lat = MINVAL(local_lat_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)) - m2lat_range
+      range_max_lat = MAXVAL(local_lat_ocn(isc_ocn:iec_ocn,jsc_ocn:jec_ocn)) + m2lat_range
+      IF ( range_min_lat .LT. assim_start_lat ) range_min_lat=assim_start_lat
+      IF ( range_max_lat .LT. assim_start_lat ) range_max_lat=assim_start_lat
+ 
+      IF ( range_max_lat .GT. assim_end_lat ) range_max_lat=assim_end_lat
+      IF ( range_min_lat .GT. assim_end_lat ) range_min_lat=assim_end_lat
+ 
+      ALLOCATE(global_2d_ocn(ieg_ocn,jeg_ocn))
+!      global_2d_ocn = 0.0
+!      call mpp_global_field(G%Domain%mpp_domain, CS%G%geoLatT, global_2d_ocn)
+      global_2d_ocn = geo_lat_full  ! wjj: modified (2026-10-23), was gathered here (masked blocks left at 0)
+!      save_maxfr = 0.0; save_minfr = 1000.0
+      save_maxfr = 0.0; save_minfr = HUGE(save_minfr)  ! wjj: modified (2026-10-18), sentinel above any index (1161 rows > 1000 on ESM4.5 grid)
+      DO i = 1, G%ieg
+        minlat_frac = frac_index(range_min_lat, (/global_2d_ocn(i,1:G%jeg)/))
+        IF ( minlat_frac .NE. -1.0 .AND. save_minfr > minlat_frac ) save_minfr = minlat_frac
+        maxlat_frac = frac_index(range_max_lat, (/global_2d_ocn(i,1:G%jeg)/))
+        IF ( maxlat_frac .NE. -1.0 .AND. save_maxfr < maxlat_frac ) save_maxfr = maxlat_frac
+      END DO
+      IF ( save_maxfr .EQ. 0.0 ) save_maxfr = REAL(jeg_ocn)
+!      IF ( save_minfr .EQ. 1000.0 ) save_minfr = REAL(jsg_ocn)
+      IF ( save_minfr .EQ. HUGE(save_minfr) ) save_minfr = REAL(jsg_ocn)  ! wjj: modified (2026-10-18), same sentinel (not found -> first row)
+ 
+      jsg2_ocn = FLOOR(save_minfr)
+      jeg2_ocn = CEILING(save_maxfr)
+ 
+      IF ( jeg2_ocn .GE. 922 ) THEN !!max=1161 tripolar problem... ! wjj: 500->922 (2026-10-14)
+        jeg2_ocn = jeg_ocn                                         ! ESM4p5 (1440x1161): bipolar cap starts at j=922 (64.06N)
+      END IF
+ 
+      ALLOCATE(local_x_grid(isc_ocn:iec_ocn,jsc_ocn:jec_ocn))
+      local_x_grid = local_lon_ocn
+      DO j=jsc_ocn, jec_ocn
+      DO i=isc_ocn, iec_ocn
+        IF ( local_x_grid(i,j) .LT. 60.0 ) local_x_grid(i,j)=local_x_grid(i,j) + 360.0
+      END DO
+      END DO
+ 
+      local_min_x = MINVAL(local_x_grid(isc_ocn:iec_ocn,jsc_ocn:jec_ocn))
+      local_max_x = MAXVAL(local_x_grid(isc_ocn:iec_ocn,jsc_ocn:jec_ocn))
+!      IF ( ABS(range_min_lat) .GT. ABS(range_max_lat) ) std_lat = ABS(range_min_lat)
+!      IF ( ABS(range_min_lat) .LT. ABS(range_max_lat) ) std_lat = ABS(range_max_lat)
+      std_lat = MAX(ABS(range_min_lat), ABS(range_max_lat))  ! wjj: modified (2026-10-18), also defined when |min|==|max| (was left unset)
+      m2lon_range = CEILING((MAX(local_range_sst_ocn, local_range_subt_ocn, local_range_salt_ocn, local_range_chl_ocn)/1000.0)/ &
+                            (6378.1 * 1.0 * DEG_TO_RAD * COS(std_lat*DEG_TO_RAD)))
+      range_min_lon = local_min_x - m2lon_range
+      range_max_lon = local_max_x + m2lon_range
+ 
+!      global_2d_ocn = 0.0
+!      call mpp_global_field(G%Domain%mpp_domain, CS%G%geoLonT, global_2d_ocn)
+      global_2d_ocn = geo_lon_full  ! wjj: modified (2026-10-23), was gathered here (masked blocks left at 0)
+      DO j = jsg_ocn, jeg_ocn
+      DO i = isg_ocn, ieg_ocn
+        IF ( global_2d_ocn(i,j) .LT. 60.0 ) global_2d_ocn(i,j)=global_2d_ocn(i,j) + 360.0
+      END DO
+      END DO
+ 
+!      save_maxfr = 0.0; save_minfr = 1000.0
+      save_maxfr = 0.0; save_minfr = HUGE(save_minfr)  ! wjj: modified (2026-10-18), sentinel above any index (1440 columns > 1000 on ESM4.5 grid)
+      DO i = 1, G%jeg
+        minlon_frac = frac_index(range_min_lon, (/global_2d_ocn(1:G%ieg,i)/))
+        IF ( minlon_frac .NE. -1.0 .AND. save_minfr > minlon_frac ) save_minfr = minlon_frac
+        maxlon_frac = frac_index(range_max_lon, (/global_2d_ocn(1:G%ieg,i)/))
+        IF ( maxlon_frac .NE. -1.0 .AND. save_maxfr < maxlon_frac ) save_maxfr = maxlon_frac
+      END DO
+!      IF ( save_minfr .EQ. 1000.0 ) save_minfr = REAL(isg_ocn)
+      IF ( save_minfr .EQ. HUGE(save_minfr) ) save_minfr = REAL(isg_ocn)  ! wjj: modified (2026-10-18), same sentinel (not found -> first column)
+      IF ( save_maxfr .EQ. 0.0 ) save_maxfr = REAL(ieg_ocn)
+ 
+      isg2_ocn = FLOOR(save_minfr)
+      ieg2_ocn = CEILING(save_maxfr)
+ 
+      bd_flag = 0
+      max_lon = MAXVAL(global_2d_ocn)
+      min_lon = MINVAL(global_2d_ocn)
+      overlon_frac = 0.0
+      IF ( range_min_lon .LT. min_lon ) THEN
+!        save_overfr = 1000.0
+        save_overfr = HUGE(save_overfr)  ! wjj: modified (2026-10-18), sentinel above any index (wrap start is near i=1440 > 1000)
+        overlon =  max_lon - ABS(range_min_lon - min_lon)
+        DO i = jsg2_ocn, jeg2_ocn
+          overlon_frac = frac_index(overlon,(/global_2d_ocn(1:G%ieg,i)/))
+          IF ( overlon_frac .NE. -1.0 .AND. save_overfr > overlon_frac ) save_overfr = overlon_frac
+        END DO
+! wjj: added (2026-10-18), wrap start not found -> widen the main range to the whole row instead of a
+!      wrap gather (4.1 kept 1000 here); bd_flag is cleared below when the main range is the whole row
+        IF ( save_overfr .EQ. HUGE(save_overfr) ) THEN
+          isg2_ocn = isg_ocn ; ieg2_ocn = ieg_ocn
+        ELSE
+          isg3_ocn = FLOOR(save_overfr)
+          ieg3_ocn = ieg_ocn
+          bd_flag = 1 !!left side
+        END IF
+      END IF
+      IF ( range_max_lon .GT. max_lon ) THEN
+        save_overfr = 0.0
+        overlon =  min_lon + ABS(range_max_lon - max_lon)
+        DO i = jsg2_ocn, jeg2_ocn
+          overlon_frac = frac_index(overlon,(/global_2d_ocn(1:G%ieg,i)/))
+          IF ( overlon_frac .NE. -1.0 .AND. save_overfr < overlon_frac ) save_overfr = overlon_frac
+        END DO
+! wjj: added (2026-10-18), wrap end not found (save_overfr stays 0 -> empty 1:0 range in 4.1) -> whole main row
+        IF ( save_overfr .EQ. 0.0 ) THEN
+          isg2_ocn = isg_ocn ; ieg2_ocn = ieg_ocn
+        ELSE
+          isg3_ocn = isg_ocn
+          ieg3_ocn = CEILING(save_overfr)
+          bd_flag = 2 !!right side
+        END IF
+      END IF
+! wjj: added (2026-10-18), main range already covers the whole row -> no wrap gather needed
+!      (readers pick global3_* only for icycl outside isg2..ieg2, which cannot happen then)
+      IF ( isg2_ocn .EQ. isg_ocn .AND. ieg2_ocn .EQ. ieg_ocn ) bd_flag = 0
+ 
+      DEALLOCATE(global_2d_ocn)
+      DEALLOCATE(local_x_grid)
+    END IF
+ 
+    ALLOCATE(global_dummy_ocn(ieg_ocn,jeg_ocn,nk_ocn))
+ 
+    IF ( nstep_ocn .EQ. delt_obs_ocn ) THEN
+      IF ( screen_ocn .EQ. -1 .OR. mype_couple_ocn .EQ. 0 ) THEN
+        ALLOCATE(global_lat_ocn(ieg_ocn,jeg_ocn))
+        ALLOCATE(global_lon_ocn(ieg_ocn,jeg_ocn))
+!        call mpp_global_field(G%Domain%mpp_domain, CS%G%geoLatT, global_lat_ocn)
+!        call mpp_global_field(G%Domain%mpp_domain, CS%G%geoLonT, global_lon_ocn)
+        global_lat_ocn = geo_lat_full  ! wjj: modified (2026-10-23), masked blocks filled (was mpp_global_field, 0 there)
+        global_lon_ocn = geo_lon_full  ! wjj: modified (2026-10-23), same
+        ALLOCATE(global_mask_ocn(ieg_ocn,jeg_ocn))
+        global_dummy_ocn = 0.0
+        call mpp_global_field(G%Domain%mpp_domain, CS%diag%mask3dTL, global_dummy_ocn)
+        global_mask_ocn(:,:) = global_dummy_ocn(:,:,1)
+      END IF
+    END IF
+ 
+    !! global depth for increment -> optimization ver
+    IF ( screen_ocn .EQ. -1 ) THEN
+      global_dummy_ocn = 0.0 !init
+      call mpp_global_field(G%Domain%mpp_domain, local_depth_ocn, global_dummy_ocn)
+      IF ( mype_model_ocn .EQ. 0 ) THEN
+        ALLOCATE(global2_depth_ocn(ieg_ocn,jeg_ocn,nk_ocn))      
+        global2_depth_ocn(:,:,:) = global_dummy_ocn(:,:,:)  
+      END IF
+    END IF
+ 
+    DEALLOCATE(global_dummy_ocn)
+ 
+  END IF !!IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN 
+ 
+ !!TEMP for oda&increment =========================================================================================================== 
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+    IF ( ALLOCATED(local_dims_ocn) ) DEALLOCATE(local_dims_ocn)
+    ALLOCATE(local_dims_ocn(npes_model_ocn)) ; local_dims_ocn = 0
+    call MPI_ALLGATHER(dim_state_p_ocn, 1, MPI_INTEGER, local_dims_ocn, 1, MPI_INTEGER, COMM_model_ocn, MPIerr)
+    dim_state_ocn = SUM(local_dims_ocn)
+ 
+    IF (ALLOCATED(field_ocn)) DEALLOCATE(field_ocn)
+    ALLOCATE(field_ocn(dim_state_p_ocn))
+    field_ocn = 0.0  ! wjj: added (2026-10-15), PE without ocean points keeps the 4-element dummy state defined (loops below fill nothing there)
+    ! wjj: added (2026-12-02), common_layer_ocn = 1: member-mean (common) interfaces of the own block from all members
+    !      (collective over COMM_couple_ocn), then the own temperature remapped to the common layers is packed (same
+    !      order and wet test as below). common_layer_ocn = 0: the original statements in the ELSE branch, unchanged.
+    IF ( common_layer_ocn .EQ. 1 ) THEN
+      CALL cl_build_ocn(CS%h(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), CS%diag%mask3dTL(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,1), &
+                        CS%GV%Boussinesq, CS%GV%kg_m2_to_H, CS%GV%H_to_m, dim_ens_ocn)
+      CALL cl_pack_ocn('T', CS%T(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), CS%diag%mask3dTL(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), &
+                       field_ocn)
+    ELSE
+    !! Collect ens temperature
+    koffset = 0
+    DO k = 1, nk_ocn
+    DO j = jsc_ocn, jec_ocn
+    DO i = isc_ocn, iec_ocn
+      IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+        koffset=koffset + 1
+        field_ocn(koffset) = CS%T(i,j,k)
+      END IF
+    END DO
+    END DO
+    END DO
+    END IF   ! wjj: added (2026-12-02), end of common_layer_ocn branch
+
+    ALLOCATE(global_dummy_ocn(ieg_ocn,jeg_ocn,nk_ocn))
+    global_dummy_ocn = 0.0 !init
+    CALL mpp_global_field(G%Domain%mpp_domain, CS%T, global_dummy_ocn)
+    IF ( mype_couple_ocn .EQ. 0 ) THEN
+      IF ( .NOT. ALLOCATED(global_temp_ocn) ) ALLOCATE(global_temp_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,nk_ocn,dim_ens_ocn))
+      global_temp_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:)
+      DO i = 2, npes_couple_ocn
+        CALL MPI_IRECV(global_temp_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+      END DO
+      CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr) 
+    ELSE
+      CALL MPI_SEND(global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                    0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+    END IF
+ 
+    IF ( bd_flag .NE. 0 ) THEN
+      IF ( mype_couple_ocn .EQ. 0 ) THEN
+        IF ( .NOT. ALLOCATED(global3_temp_ocn) ) ALLOCATE(global3_temp_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,nk_ocn,dim_ens_ocn))
+        global3_temp_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:)
+        DO i = 2, npes_couple_ocn
+          CALL MPI_IRECV(global3_temp_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, & 
+                        i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)  
+        END DO
+        CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+      ELSE
+        CALL MPI_SEND(global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+      END IF
+    END IF
+ 
+    !!temp increment
+    IF ( screen_ocn .EQ. -1 .AND. mype_model_ocn .EQ. 0 ) THEN      
+      CALL gen_model_increment_pdaf_ocn(task_id_ocn, nstep_ocn, 1, 1, global_dummy_ocn(:,:,:), 1, &
+                                        chdate(1), chdate(2), chdate(3))
+    END IF
+ 
+    !!depth for oda
+    global_dummy_ocn = 0.0 !init
+    CALL mpp_global_field(G%Domain%mpp_domain, local_depth_ocn, global_dummy_ocn)
+    IF ( mype_couple_ocn .EQ. 0 ) THEN
+      ALLOCATE(global_depth_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,nk_ocn,dim_ens_ocn))
+      global_depth_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:)
+      DO i = 2, npes_couple_ocn
+        CALL MPI_IRECV(global_depth_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, & 
+                      i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr) 
+      END DO
+      CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr) 
+    ELSE
+      CALL MPI_SEND(global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                    0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+    END IF
+    IF ( bd_flag .NE. 0 ) THEN
+      IF ( mype_couple_ocn .EQ. 0 ) THEN
+        ALLOCATE(global3_depth_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,nk_ocn,dim_ens_ocn))
+        global3_depth_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:)
+        DO i = 2, npes_couple_ocn
+           CALL MPI_IRECV(global3_depth_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, & 
+                         i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr) 
+        END DO
+        CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+      ELSE
+        CALL MPI_SEND(global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+      END IF
+    END IF
+ 
+    DEALLOCATE(global_dummy_ocn) 
+    IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(MPIreqs, MPIstats) 
+ 
+  END IF !!IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN 
+ 
+  assim_var_flag = 1 !!Temp
+  IF( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN ! wjj: added (2026-10-15), call PDAF only at analysis step
+    CALL assimilate_pdaf_ocn(nstep_ocn)   !!<<--- main subroutine of data assimilation 1
+  ENDIF                                          ! wjj: added (2026-10-15)
+ 
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+ 
+     !!Distribute analysed temperature
+    ! wjj: added (2026-10-27), column diagnostics (output only): forecast T (CS%T not yet overwritten) and layer-centre
+    !      depth (local_depth_ocn of this step) at the two columns, on the PE that owns each column
+    IF ( diag_print_ocn ) THEN
+      DO icd_wc = 1, ncol_wc
+        ic_wc = ig_wc(icd_wc) - idg_offset_ocn
+        jc_wc = jg_wc(icd_wc) - jdg_offset_ocn
+        IF ( ic_wc >= isc_ocn .AND. ic_wc <= iec_ocn .AND. jc_wc >= jsc_ocn .AND. jc_wc <= jec_ocn ) THEN
+          DO kc_wc = k1_wc, MIN(k2_wc, nk_ocn)
+            WRITE (*,'(a,i2,a,i4,a,2i5,a,i3,a,f10.4,a,f10.5)') 'wjj_col T before member', task_id_ocn, &
+                 ' step', nstep_ocn, ' ij', ig_wc(icd_wc), jg_wc(icd_wc), ' k', kc_wc, &
+                 ' depth', local_depth_ocn(ic_wc,jc_wc,kc_wc), ' T', CS%T(ic_wc,jc_wc,kc_wc)
+          END DO
+        END IF
+      END DO
+    END IF
+    koffset = 0
+    nchg_wb = 0; maxchg_wb = 0.0   ! wjj: added (2026-10-26), write-back diagnostics (output only)
+    ! wjj: added (2026-12-02), common_layer_ocn = 1: TW write-back of the common-layer increments to the own layers
+    !      (prints wjj_cl_wback / wjj_cl_content on model PE 0, stops on NaN); = 0: original statements, unchanged
+    IF ( common_layer_ocn .EQ. 1 ) THEN
+      CALL cl_back_tw_ocn('T', CS%T(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), CS%diag%mask3dTL(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), &
+                          field_ocn, nchg_wb, maxchg_wb)
+    ELSE
+    DO k = 1, nk_ocn
+    DO j = jsc_ocn, jec_ocn
+    DO i = isc_ocn, iec_ocn
+      IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+        koffset=koffset + 1
+        ! wjj: added (2026-10-26), count points whose value the analysis changes, before the assignment below
+        IF ( diag_print_ocn .AND. CS%T(i,j,k) /= field_ocn(koffset) ) THEN
+          nchg_wb = nchg_wb + 1
+          maxchg_wb = MAX(maxchg_wb, ABS(field_ocn(koffset) - CS%T(i,j,k)))
+        END IF
+        CS%T(i,j,k) = field_ocn(koffset)
+      END IF
+    END DO
+    END DO
+    END DO
+    END IF   ! wjj: added (2026-12-02), end of common_layer_ocn branch
+    ! wjj: added (2026-10-26), single-observation diagnostics: this line proves the write-back loop ran and changed CS%T
+    !      (printed on every PE when switched on, also with 0 changed points, so "loop ran" and "changed" are separable)
+    IF ( diag_print_ocn ) PRINT*, 'wjj_wback T member', task_id_ocn, ' model PE', mype_model_ocn, &
+         ' step', nstep_ocn, ' points changed', nchg_wb, ' max |analysis-forecast|', maxchg_wb
+    ! wjj: added (2026-10-27), column diagnostics (output only): analysed T just written into CS%T
+    IF ( diag_print_ocn ) THEN
+      DO icd_wc = 1, ncol_wc
+        ic_wc = ig_wc(icd_wc) - idg_offset_ocn
+        jc_wc = jg_wc(icd_wc) - jdg_offset_ocn
+        IF ( ic_wc >= isc_ocn .AND. ic_wc <= iec_ocn .AND. jc_wc >= jsc_ocn .AND. jc_wc <= jec_ocn ) THEN
+          DO kc_wc = k1_wc, MIN(k2_wc, nk_ocn)
+            WRITE (*,'(a,i2,a,i4,a,2i5,a,i3,a,f10.4,a,f10.5)') 'wjj_col T after  member', task_id_ocn, &
+                 ' step', nstep_ocn, ' ij', ig_wc(icd_wc), jg_wc(icd_wc), ' k', kc_wc, &
+                 ' depth', local_depth_ocn(ic_wc,jc_wc,kc_wc), ' T', CS%T(ic_wc,jc_wc,kc_wc)
+          END DO
+        END IF
+      END DO
+    END IF
+ 
+    IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(global_temp_ocn)
+    IF ( mype_couple_ocn .EQ. 0 .AND. bd_flag .NE. 0 ) DEALLOCATE(global3_temp_ocn)
+ 
+  END IF !!IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+ 
+ 
+  !!SALT ===========================================================================================================
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+    ! wjj: added (2026-12-02), common_layer_ocn = 1: own salinity remapped to the common layers of the temperature step
+    !      (layer thickness unchanged by the analysis); = 0: original statements, unchanged
+    IF ( common_layer_ocn .EQ. 1 ) THEN
+      CALL cl_pack_ocn('S', CS%S(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), CS%diag%mask3dTL(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), &
+                       field_ocn)
+    ELSE
+    !! Collect ens salinity
+    koffset = 0
+    DO k = 1, nk_ocn
+    DO j = jsc_ocn, jec_ocn
+    DO i = isc_ocn, iec_ocn
+      IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+        koffset=koffset + 1
+        field_ocn(koffset) = CS%S(i,j,k)
+      END IF
+    END DO
+    END DO
+    END DO
+    END IF   ! wjj: added (2026-12-02), end of common_layer_ocn branch
+ 
+    !!salt for oda&increment
+    ALLOCATE(global_dummy_ocn(ieg_ocn,jeg_ocn,nk_ocn))
+    global_dummy_ocn = 0.0 !init
+    CALL mpp_global_field(G%Domain%mpp_domain, CS%S, global_dummy_ocn)
+    IF ( mype_couple_ocn .EQ. 0 ) THEN
+      ALLOCATE(global_salt_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,nk_ocn,dim_ens_ocn))
+      global_salt_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:)
+      IF ( .NOT.ALLOCATED(MPIreqs) ) ALLOCATE(MPIreqs(npes_couple_ocn-1))
+      IF ( .NOT.ALLOCATED(MPIstats) ) ALLOCATE(MPIstats(MPI_STATUS_SIZE,npes_couple_ocn-1))
+      DO i = 2, npes_couple_ocn
+        CALL MPI_IRECV(global_salt_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+      END DO
+      CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+    ELSE
+      CALL MPI_SEND(global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                    0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+    END IF
+ 
+    IF ( bd_flag .NE. 0 ) THEN
+      IF ( mype_couple_ocn .EQ. 0 ) THEN
+        ALLOCATE(global3_salt_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,nk_ocn,dim_ens_ocn))
+        global3_salt_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:)
+        DO i = 2, npes_couple_ocn
+           CALL MPI_IRECV(global3_salt_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                        i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+        END DO
+        CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+      ELSE
+        CALL MPI_SEND(global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+      END IF
+    END IF
+ 
+    !!salt increment
+    IF ( screen_ocn .EQ. -1 .AND. mype_model_ocn .EQ. 0 ) THEN
+      CALL gen_model_increment_pdaf_ocn(task_id_ocn, nstep_ocn, 1, 2, global_dummy_ocn(:,:,:), 1,&
+                                        chdate(1), chdate(2), chdate(3))
+    END IF
+ 
+    !!depth for oda
+    global_dummy_ocn = 0.0 !init
+    CALL mpp_global_field(G%Domain%mpp_domain, local_depth_ocn, global_dummy_ocn)
+    IF ( mype_couple_ocn .EQ. 0 ) THEN
+      global_depth_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:)
+      DO i = 2, npes_couple_ocn
+        CALL MPI_IRECV(global_depth_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+      END DO
+      CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+    ELSE
+      CALL MPI_SEND(global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,:), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                    0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+    END IF
+    IF ( bd_flag .NE. 0 ) THEN
+      IF ( mype_couple_ocn .EQ. 0 ) THEN
+        global3_depth_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,task_id_ocn) = global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:)
+        DO i = 2, npes_couple_ocn
+           CALL MPI_IRECV(global3_depth_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:,i), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                         i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+        END DO
+        CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+      ELSE
+        CALL MPI_SEND(global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,:), (ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*nk_ocn, MPI_DOUBLE_PRECISION, &
+                      0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+      END IF
+    END IF
+ 
+    DEALLOCATE(global_dummy_ocn)
+    IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(MPIreqs, MPIstats)
+ 
+  END IF
+    
+  assim_var_flag = 2 !!SALT
+  IF( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN ! wjj: added (2026-10-15), call PDAF only at analysis step
+    CALL assimilate_pdaf_ocn(nstep_ocn)   !!<<--- main subroutine of data assimilation 2
+  ENDIF                                          ! wjj: added (2026-10-15)
+ 
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN 
+    !!Distribute analysed salinity
+    koffset = 0
+    nchg_wb = 0; maxchg_wb = 0.0   ! wjj: added (2026-10-26), write-back diagnostics (output only)
+    ! wjj: added (2026-12-02), common_layer_ocn = 1: TW write-back of the salinity increments, then the arrays of this
+    !      analysis step are released; = 0: original statements, unchanged
+    IF ( common_layer_ocn .EQ. 1 ) THEN
+      CALL cl_back_tw_ocn('S', CS%S(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), CS%diag%mask3dTL(isc_ocn:iec_ocn,jsc_ocn:jec_ocn,:), &
+                          field_ocn, nchg_wb, maxchg_wb)
+      CALL cl_free_ocn()
+    ELSE
+    DO k = 1, nk_ocn
+    DO j = jsc_ocn, jec_ocn
+    DO i = isc_ocn, iec_ocn
+      IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+        koffset=koffset + 1
+        ! wjj: added (2026-10-26), count points whose value the analysis changes, before the assignment below
+        IF ( diag_print_ocn .AND. CS%S(i,j,k) /= field_ocn(koffset) ) THEN
+          nchg_wb = nchg_wb + 1
+          maxchg_wb = MAX(maxchg_wb, ABS(field_ocn(koffset) - CS%S(i,j,k)))
+        END IF
+        CS%S(i,j,k) = field_ocn(koffset)
+      END IF
+    END DO
+    END DO
+    END DO
+    END IF   ! wjj: added (2026-12-02), end of common_layer_ocn branch
+    ! wjj: added (2026-10-26), single-observation diagnostics: this line proves the write-back loop ran and changed CS%S
+    !      (printed on every PE when switched on, also with 0 changed points, so "loop ran" and "changed" are separable)
+    IF ( diag_print_ocn ) PRINT*, 'wjj_wback S member', task_id_ocn, ' model PE', mype_model_ocn, &
+         ' step', nstep_ocn, ' points changed', nchg_wb, ' max |analysis-forecast|', maxchg_wb
+ 
+    IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(global_salt_ocn)
+    IF ( mype_couple_ocn .EQ. 0 .AND. bd_flag .NE. 0 ) DEALLOCATE(global3_salt_ocn)
+  END IF
+ 
+!==========================================================================================================================
+!!wjj masked out code from hcjung (2026-10-14) ============================================================================
+!==========================================================================================================================
+! !!CHL + BIO worknow =====================================================================================================
+! IF ( num_3dvar_ocn .EQ. 3 ) THEN !!3Dtemp, 3Dsalt + 3Dbio
+!  
+!   IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+!     IF ( ALLOCATED(local_dims_ocn) ) DEALLOCATE(local_dims_ocn)
+!     IF ( ALLOCATED(field_ocn) ) DEALLOCATE(field_ocn)
+!     ALLOCATE(local_dims_ocn(npes_model_ocn)) ; local_dims_ocn = 0
+!     call MPI_ALLGATHER(dim_state_p_bio_ocn, 1, MPI_INTEGER, local_dims_ocn, 1, MPI_INTEGER, COMM_model_ocn, MPIerr) !9biovar
+!     dim_state_ocn = SUM(local_dims_ocn)
+!     ALLOCATE(field_ocn(dim_state_p_bio_ocn))
+!   END IF
+!  
+!   IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+!     tracer_list => CS%tracer_flow_CSp%MOM_generic_tracer_CSp%g_tracer_list
+!  
+!     !!chl for oda&increment
+!     ALLOCATE(global_dummy_ocn(ieg_ocn,jeg_ocn,nk_ocn))
+!     global_dummy_ocn = 0.0 !init
+!  
+!     koffset = 0
+!     ALLOCATE(bio_field(isd:ied, jsd:jed, 1:nk_ocn))   
+!     DO nbio = 1, assim_biovar_num !!9biovar
+!       bio_field = 0.0 !!reset
+!       call g_tracer_get_values(tracer_list, TRIM(bio_var(nbio)), 'field', bio_field, isd, jsd, ntau=1,positive=.true.)
+!  
+!       nk_bio=MAX(nk_bio_ocn, nk_chl_ocn)
+!       !! Collect ens bio
+!       DO j = jsc_ocn, jec_ocn
+!       DO i = isc_ocn, iec_ocn
+!       DO k = 1, nk_bio
+!         IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+!           koffset=koffset + 1
+!           field_ocn(koffset) = bio_field(i,j,k)
+!         END IF
+!       END DO
+!       END DO
+!       END DO
+!  
+!       !!bio increment
+!       CALL mpp_global_field(G%Domain%mpp_domain, bio_field, global_dummy_ocn)
+!       IF ( screen_ocn .EQ. -1 .AND. mype_model_ocn .EQ. 0 ) THEN
+!         CALL gen_model_increment_pdaf_ocn(task_id_ocn, nstep_ocn, 1, 3, global_dummy_ocn(:,:,:), nbio, & !! bio=3
+!                                           chdate(1), chdate(2), chdate(3))
+!       END IF
+!  
+!     END DO !!nbio
+!     biovar_term = koffset/assim_biovar_num !!9biovar
+!  
+!     !!chl for oda&increment
+!     CALL g_tracer_get_values(tracer_list, 'chl', 'field', bio_field, isd, jsd, ntau=1)
+!     CALL mpp_global_field(G%Domain%mpp_domain, bio_field, global_dummy_ocn)
+!     DEALLOCATE(bio_field)   
+!     IF ( mype_couple_ocn .EQ. 0 ) THEN
+!       IF (.NOT. ALLOCATED(global_chl_ocn)) ALLOCATE(global_chl_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,1,dim_ens_ocn))
+!       global_chl_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,1,task_id_ocn) = global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,1)
+!       IF ( .NOT.ALLOCATED(MPIreqs) ) ALLOCATE(MPIreqs(npes_couple_ocn-1))
+!       IF ( .NOT.ALLOCATED(MPIstats) ) ALLOCATE(MPIstats(MPI_STATUS_SIZE,npes_couple_ocn-1))
+!       DO i = 2, npes_couple_ocn
+!         CALL MPI_IRECV(global_chl_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,1,i), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*1, MPI_DOUBLE_PRECISION, &
+!                       i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+!       END DO
+!       CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+!     ELSE
+!       CALL MPI_SEND(global_dummy_ocn(isg2_ocn:ieg2_ocn,jsg2_ocn:jeg2_ocn,1), (ieg2_ocn-isg2_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*1, MPI_DOUBLE_PRECISION, &
+!                     0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+!     END IF
+!  
+!     IF ( bd_flag .NE. 0 ) THEN
+!       IF ( mype_couple_ocn .EQ. 0 ) THEN
+!         IF (.NOT. ALLOCATED(global3_chl_ocn)) ALLOCATE(global3_chl_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,1,dim_ens_ocn)) 
+!         global3_chl_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,1,task_id_ocn) = global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,1)
+!         DO i = 2, npes_couple_ocn
+!            CALL MPI_IRECV(global3_chl_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,1,i),(ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*1, MPI_DOUBLE_PRECISION, &
+!                         i-1,  i-1, COMM_couple_ocn, MPIreqs(i-1), MPIerr)
+!         END DO
+!         CALL MPI_WAITALL(npes_couple_ocn-1, MPIreqs, MPIstats, MPIerr)
+!       ELSE
+!         CALL MPI_SEND(global_dummy_ocn(isg3_ocn:ieg3_ocn,jsg2_ocn:jeg2_ocn,1),(ieg3_ocn-isg3_ocn+1)*(jeg2_ocn-jsg2_ocn+1)*1, MPI_DOUBLE_PRECISION, &
+!                       0, mype_couple_ocn, COMM_couple_ocn, MPIerr)
+!       END IF
+!     END IF
+!  
+!     DEALLOCATE(global_dummy_ocn)
+!     IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(MPIreqs, MPIstats)
+!   END IF !IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+!  
+!     assim_var_flag = 3 !!BIO
+!     CALL assimilate_pdaf_ocn(nstep_ocn)   !!<<--- main subroutine of data assimilation 3
+!  
+!   IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+!  
+!     !!Distribute analysed biovar
+!     ALLOCATE(bio_field(isd:ied, jsd:jed, 1:nk_ocn))
+!     koffset = 0
+!     DO nbio = 1, assim_biovar_num !!9biovar
+!       bio_field = 0.0 !!reset
+!       CALL g_tracer_get_values(tracer_list, TRIM(bio_var(nbio)), 'field', bio_field, isd, jsd, ntau=1,positive=.true.)
+!       !! Distribute ens bio
+!       DO j = jsc_ocn, jec_ocn
+!       DO i = isc_ocn, iec_ocn
+!       DO k = 1, nk_bio
+!         IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+!           koffset=koffset + 1
+!           bio_field(i,j,k) = field_ocn(koffset)
+!  !         IF ( TRIM(bio_var(nbio)) .EQ. 'chl' .AND. bio_field(i,j,k) .LE. 0.0 ) THEN
+!           IF ( bio_field(i,j,k) .LE. 0.0 ) THEN
+!             bio_field(i,j,k) = assim_min_chl
+!           END IF
+!         END IF
+!       END DO
+!       END DO
+!       END DO
+!       CALL g_tracer_set_values(tracer_list, TRIM(bio_var(nbio)), 'field', bio_field, isd, jsd, ntau=1)
+!  
+!       !!Write cobalt diagnostic output
+!       IF ( TRIM(bio_var(nbio)) .EQ. 'chl' ) THEN
+!         IF ( cobalt%id_chl_cmip .GT. 0 ) &
+!           used = g_send_data(cobalt%id_chl_cmip,bio_field*cobalt%Rho_0/1E9, &
+!                              Time_local, rmask = CS%diag%mask3dTL, &
+!                              is_in=isc_ocn, js_in=jsc_ocn, ks_in=1, ie_in=iec_ocn, je_in=jec_ocn, ke_in=nk_ocn)
+!         IF ( cobalt%id_chlos .GT. 0 ) &
+!           used = g_send_data(cobalt%id_chlos,bio_field(:,:,1)*cobalt%Rho_0/1E9, &
+!                              Time_local, rmask = CS%diag%mask3dTL(:,:,1), &
+!                              is_in=isc_ocn, js_in=jsc_ocn, ie_in=iec_ocn, je_in=jec_ocn)
+!  !     ELSE IF ( TRIM(bio_var(nbio)) .EQ. 'no3' ) THEN
+!  !       IF (cobalt%id_no3_in_source .gt. 0) &
+!  !         used = g_send_data(cobalt%id_no3_in_source, bio_field,&
+!  !         Time_local, rmask = CS%diag%mask3dTL,&
+!  !         is_in=isc_ocn, js_in=jsc_ocn, ks_in=1,ie_in=iec_ocn, je_in=jec_ocn, ke_in=nk_ocn)
+!         
+!       END IF
+!     END DO
+!     DEALLOCATE(bio_field)
+!  
+!     IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(global_chl_ocn)
+!     IF ( mype_couple_ocn .EQ. 0 .AND. bd_flag .NE. 0 ) DEALLOCATE(global3_chl_ocn)
+!  
+!   END IF
+!  
+! END IF !!IF ( num_3dvar_ocn .EQ. 3 ) THEN
+!==========================================================================================================================
+!!wjj masked out code from hcjung (2026-10-14) ============================================================================
+!==========================================================================================================================
+
+  !!assim. finalize 
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+ 
+    maxhalo = max(G%Domain%nihalo, G%Domain%njhalo)
+    call create_group_pass(pass_T_S, CS%T, G%Domain, To_All+Omit_Corners, halo=maxhalo)
+    call create_group_pass(pass_T_S, CS%S, G%Domain, To_All+Omit_Corners, halo=maxhalo)
+    call do_group_pass(pass_T_S, G%Domain)
+ 
+    IF ( screen_ocn .EQ. -1 ) THEN
+      ALLOCATE(global_dummy_ocn(ieg_ocn,jeg_ocn,nk_ocn))
+      global_dummy_ocn = 0.0 !init
+      call mpp_global_field(G%Domain%mpp_domain, local_depth_ocn, global_dummy_ocn)
+      IF ( mype_model_ocn .EQ. 0 ) THEN 
+ !!optimization ver
+        global2_depth_ocn(:,:,:) = global_dummy_ocn(:,:,:)
+      END IF
+ 
+      global_dummy_ocn = 0.0 !init
+      call mpp_global_field(G%Domain%mpp_domain, CS%T, global_dummy_ocn)
+      IF ( mype_model_ocn .EQ. 0 ) THEN
+        CALL gen_model_increment_pdaf_ocn(task_id_ocn, nstep_ocn, 2, 1, global_dummy_ocn, 1, &
+                                          chdate(1), chdate(2), chdate(3))
+      END IF
+ 
+      global_dummy_ocn = 0.0 !init
+      call mpp_global_field(G%Domain%mpp_domain, CS%S, global_dummy_ocn)
+      IF ( mype_model_ocn .EQ. 0 ) THEN
+        CALL gen_model_increment_pdaf_ocn(task_id_ocn, nstep_ocn, 2, 2, global_dummy_ocn, 1, &
+                                          chdate(1), chdate(2), chdate(3))
+      END IF
+      DEALLOCATE(global_dummy_ocn)
+    END IF
+  END IF
+ 
+!==========================================================================================================================
+!!wjj masked out code from hcjung (2026-10-14) ============================================================================
+!==========================================================================================================================
+! IF ( num_3dvar_ocn .EQ. 3 ) THEN
+!   IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+!     IF ( screen_ocn .EQ. -1 ) THEN
+!       ALLOCATE(global_dummy_ocn(ieg_ocn,jeg_ocn,nk_ocn))
+!       global_dummy_ocn = 0.0 !init
+!  
+!       ALLOCATE(bio_field(isd:ied, jsd:jed, 1:nk_ocn))
+!       DO nbio = 1, assim_biovar_num
+!         bio_field = 0.0 !!reset
+!         CALL g_tracer_get_values(tracer_list, TRIM(bio_var(nbio)), 'field', bio_field, isd, jsd, ntau=1, positive=.true.)
+!         CALL mpp_global_field(G%Domain%mpp_domain, bio_field, global_dummy_ocn)
+!         IF ( mype_model_ocn .EQ. 0 ) THEN
+!           CALL gen_model_increment_pdaf_ocn(task_id_ocn, nstep_ocn, 2, 3, global_dummy_ocn, nbio, &
+!                                             chdate(1), chdate(2), chdate(3))
+!         END IF
+!       END DO
+!       DEALLOCATE(bio_field)
+!       DEALLOCATE(global_dummy_ocn)
+!     END IF
+!   END IF
+! END IF !!IF ( num_3dvar_ocn .EQ. 3 ) THEN
+!==========================================================================================================================
+!!wjj masked out code from hcjung (2026-10-14) ============================================================================
+!==========================================================================================================================
+ 
+  IF ( MOD(nstep_ocn, delt_obs_ocn) .EQ. 0 ) THEN
+    IF ( screen_ocn .EQ. -1 .AND. mype_model_ocn .EQ. 0 ) DEALLOCATE(global2_depth_ocn)
+    DEALLOCATE(local_depth_ocn)
+    DEALLOCATE(field_ocn)
+    IF ( mype_couple_ocn .EQ. 0 ) DEALLOCATE(global_depth_ocn)
+    IF ( bd_flag .NE. 0 .AND. mype_couple_ocn .EQ. 0 ) DEALLOCATE(global3_depth_ocn)
+  END IF
+#endif
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
 
     if (do_dyn) then
       call cpu_clock_begin(id_clock_dynamics)
@@ -2351,6 +3243,21 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
   type(MOM_domain_type), pointer  :: MOM_dom_unmasked => null() ! Unmasked MOM domain instance
                                                                 ! (To be used for writing out ocean geometry)
   character(len=240) :: geom_file ! Name of the ocean geometry file
+
+! wjj: PDAF-SLOT-5 (2026-10-14): ESM4.1 L2309-2317 hcjung declarations and NAMELIST /PDAF_assim_var/ for initialize_MOM correspond here.
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
+#ifdef USE_PDAF_ocn
+  ! type(g_tracer_type), pointer :: tracer_list               ! wjj: masked (2026-10-14), bio DA excluded
+  ! type(group_pass_type) :: pass_T_S                         ! wjj: masked (2026-10-14), USE_PDAF_ens branch only
+  ! integer :: koffset, cnt, startp, maxhalo, ntau, nk_bio    ! wjj: masked (2026-10-14), USE_PDAF_ens branch only
+  ! real, allocatable, dimension(:,:,:) :: bio_field          ! wjj: masked (2026-10-14), bio DA excluded
+  NAMELIST /PDAF_assim_var/ num_2dvar_ocn, num_3dvar_ocn
+#endif
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
 
   CS%Time => Time
 
@@ -3731,6 +4638,134 @@ subroutine initialize_MOM(Time, Time_init, param_file, dirs, CS, &
 
   ! initialize stochastic physics
   call stochastics_init(CS%dt_therm, CS%G, CS%GV, CS%stoch_CS, param_file, diag, Time)
+! wjj: PDAF-SLOT-6 (2026-10-14): ESM4.1 L3182-3281 hcjung PDAF init block corresponds here; order vs stochastics_init unverified (alternative: after ensemble_ocean endif, 4.5 L3730).
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
+!!hcjung  get model information for PDAF init    ! wjj: cpp conditions -> USE_PDAF_ocn only (2026-10-14)
+#ifdef USE_PDAF_ocn
+  OPEN(77,FILE='pdaf_ocn.nml')
+  READ(77,nml=PDAF_assim_var)
+  CLOSE(77)
+
+  nstep_ocn=0
+  time_ocn=0.0
+  step_final_ocn=num_cpld_calls_pdaf*ceiling(dt_cpld_pdaf/CS%dt - 0.001) + 10 !!temporary
+  step_null_ocn=0
+  dt_ocn=CS%dt  
+
+  isc_ocn=is; iec_ocn=ie; jsc_ocn=js; jec_ocn=je
+  isg_ocn=G%isg; ieg_ocn=G%ieg; jsg_ocn=G%jsg; jeg_ocn=G%jeg
+  idg_offset_ocn=G%idg_offset; jdg_offset_ocn=G%jdg_offset  ! wjj: added (2026-10-26), global = local + offset (obs ownership test)
+  nk_ocn=nz
+#endif
+!==========================================================================================================================
+!!wjj masked code from hcjung =============================================================================================
+!==========================================================================================================================
+! #IF DEFINED(USE_PDAF_eofcovar_ocn) || DEFINED(USE_PDAF_ocn) && DEFINED(USE_PDAF_ens) ! wjj: masked (2026-10-14), eofcovar or ens branch,
+!                                                                                      ! through #ENDIF below
+!   dim_state_init_ocn = ((G%ieg-G%isg+1)*(G%jeg-G%jsg+1))*num_2dvar_ocn+ &
+!                   ((G%ieg-G%isg+1)*(G%jeg-G%jsg+1)*nz)*num_3dvar_ocn
+!   dim_state_p_init_ocn = ((ie-is+1)*(je-js+1))*num_2dvar_ocn+ &
+!                     ((ie-is+1)*(je-js+1)*nz)*num_3dvar_ocn
+! 
+!   ALLOCATE(field_init_ocn(dim_state_p_init_ocn))
+!   ALLOCATE(local_dims_init_ocn(npes_model_ocn)) ; local_dims_init_ocn = 0
+!   call MPI_ALLGATHER(dim_state_p_init_ocn, 1, MPI_INTEGER, local_dims_init_ocn, 1, &
+!                      MPI_INTEGER, COMM_model_ocn, MPIerr)
+! #ENDIF
+!==========================================================================================================================
+!!wjj masked code from hcjung =============================================================================================
+!==========================================================================================================================
+#ifdef USE_PDAF_ocn
+  dim_state_p_ocn = 0
+  DO k = 1, nk_ocn
+  DO j = js, je
+  DO i = is, ie
+    IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+      dim_state_p_ocn = dim_state_p_ocn + 1
+    END IF
+  END DO
+  END DO
+  END DO
+  IF ( dim_state_p_ocn .EQ. 0 ) dim_state_p_ocn = 4
+
+  ALLOCATE(local_dims_ocn(npes_model_ocn)) ; local_dims_ocn = 0
+  call MPI_ALLGATHER(dim_state_p_ocn, 1, MPI_INTEGER, local_dims_ocn, 1, MPI_INTEGER, COMM_model_ocn, MPIerr)
+  dim_state_ocn = SUM(local_dims_ocn)
+
+  pdaftime_ocn = Time  ! wjj: added (2026-10-15), initial model time for PDAF next_observation (PDAF_init_forecast); verified at E-2 via next_observation print
+  call init_pdaf_ocn()
+
+  !========================================================================================================================
+  !!wjj masked code from hcjung ===========================================================================================
+  !========================================================================================================================
+  ! nk_bio=MAX(nk_bio_ocn, nk_chl_ocn)   ! wjj: masked (2026-10-14), bio dims, bio DA excluded
+  ! dim_state_p_bio_ocn = 0
+  ! DO k = 1, nk_bio
+  ! DO j = js, je
+  ! DO i = is, ie
+  !   IF( CS%diag%mask3dTL(i,j,k) .EQ. 1.0 ) THEN
+  !     dim_state_p_bio_ocn = dim_state_p_bio_ocn + 1
+  !   END IF
+  ! END DO
+  ! END DO
+  ! END DO
+  ! dim_state_p_bio_ocn = dim_state_p_bio_ocn * assim_biovar_num
+  ! IF ( dim_state_p_bio_ocn .EQ. 0 ) dim_state_p_bio_ocn = 4
+  !========================================================================================================================
+  !!wjj masked code from hcjung ===========================================================================================
+  !========================================================================================================================
+#endif
+!==========================================================================================================================
+!!wjj masked code from hcjung =============================================================================================
+!==========================================================================================================================
+! #IF DEFINED(USE_PDAF_ocn) && DEFINED(USE_PDAF_ens)   ! wjj: masked (2026-10-14), USE_PDAF_ens branch, through #ENDIF below
+!   ALLOCATE(bio_field(isd:ied, jsd:jed, 1:nk_ocn))
+!   bio_field=0.0
+! 
+!   koffset = 0
+!   DO k = 1, nk_ocn
+!   DO j = jsc_ocn, jec_ocn
+!   DO i = isc_ocn, iec_ocn
+!       koffset=koffset + 1
+!       startp = ( koffset - 1 ) * num_3dvar_ocn + 1
+!       CS%T(i,j,k) = field_init_ocn(startp)
+!       CS%S(i,j,k) = field_init_ocn(startp+1)
+!       bio_field(i,j,k) = field_init_ocn(startp+2)
+!   END DO
+!   END DO
+!   END DO
+! 
+!   !!check negative init ens chl
+!   DO k = 1, nk_ocn
+!   DO j = jsd, jed
+!   DO i = isd, ied
+!     IF ( bio_field(i,j,k) < 0.0 ) THEN
+!       print*,'hcjung.. found Negative chl', i, j, k, mype_model_ocn
+!       bio_field(i,j,k) = 0.0
+!     END IF
+!   END DO
+!   END DO
+!   END DO
+! 
+!   maxhalo = max(G%Domain%nihalo, G%Domain%njhalo)
+!   call create_group_pass(pass_T_S, CS%T, G%Domain, To_All+Omit_Corners, halo=maxhalo)
+!   call create_group_pass(pass_T_S, CS%S, G%Domain, To_All+Omit_Corners, halo=maxhalo)
+!   call do_group_pass(pass_T_S, G%Domain)
+!   tracer_list => CS%tracer_flow_CSp%MOM_generic_tracer_CSp%g_tracer_list
+!   call g_tracer_set_values(tracer_list,'chl','field',bio_field,isd,jsd,ntau=1)
+! 
+!   DEALLOCATE(field_init_ocn, local_dims_init_ocn)
+!   DEALLOCATE(bio_field)
+! #ENDIF
+!==========================================================================================================================
+!!wjj masked code from hcjung =============================================================================================
+!==========================================================================================================================
+!
+!==========================================================================================================================
+!!wjj modified code from hcjung ===========================================================================================
+!==========================================================================================================================
 
   call callTree_leave("initialize_MOM()")
   call cpu_clock_end(id_clock_init) ; call cpu_clock_end(id_clock_ocean)
@@ -4493,6 +5528,10 @@ subroutine MOM_end(CS)
   type(MOM_control_struct), intent(inout) :: CS   !< MOM control structure
 
   call cpu_clock_begin(id_clock_ocean) ; call cpu_clock_begin(id_clock_MOM_end)
+
+#ifdef USE_PDAF_ocn
+  call flush_model_increment_pdaf_ocn()  ! wjj: added (2026-10-18), write the last (unfinished) increment period
+#endif
 
   call MOM_sum_output_end(CS%sum_output_CSp)
 
